@@ -30,14 +30,25 @@ async function getTicketmaster(key: string, today: string, end: string) {
  return events;
 }
 async function getLiveNation() {
- const r = await fetch('https://www.livenation.se/api/search/events?PageSize=500', {
-  headers: {'X-Site':'www.livenation.se','X-Culture':'sv-SE','Accept':'application/json','User-Agent':'Mozilla/5.0'},
-  next: {revalidate:3600}, signal:AbortSignal.timeout(12000)
- });
- if (!r.ok) throw new Error('Live Nation unavailable');
- const data = await r.json();
- if (!Array.isArray(data.documents) || data.hasError) throw new Error('Invalid Live Nation response');
- return data.documents;
+ const documents: Record<string, any>[] = [];
+ const seen = new Set<string>();
+ const pageSize = 500;
+ for (let page=1; ; page++) {
+  const params=new URLSearchParams({siteId:'www.livenation.se',PageSize:String(pageSize),Page:String(page)});
+  const r = await fetch(`https://www.livenation.se/api/search/events?${params}`, {
+   headers: {'X-Culture':'sv-SE','Accept':'application/json','User-Agent':'Mozilla/5.0'},
+   next: {revalidate:3600}, signal:AbortSignal.timeout(12000)
+  });
+  if (!r.ok) throw new Error(`Live Nation HTTP ${r.status}`);
+  const data = await r.json();
+  if (!Array.isArray(data.documents) || data.hasError || !Number.isInteger(data.total)) throw new Error('Invalid Live Nation response');
+  const batch=data.documents.filter((x:any)=>x.id&&!seen.has(String(x.id)));
+  for(const x of batch){seen.add(String(x.id));documents.push(x);}
+  if(documents.length>=data.total) break;
+  if(!batch.length || data.documents.length<pageSize || page>=100) throw new Error('Incomplete Live Nation response');
+ }
+ console.log(`Live Nation: ${documents.length} evenemang hämtade.`);
+ return documents;
 }
 async function getWordPressEvents(host: string, pages: number) {
  const requests=Array.from({length:pages},async(_,i)=>{
@@ -185,17 +196,21 @@ export async function collectConcerts() {
   if (!date || date<today || !x.name || !venue?.city?.name || !x.url || x.test) continue;
   concerts.push({id:`t-${x.id}`,title:plain(x.name),date,time:String(x.dates?.start?.localTime||'').slice(0,5),city:plain(venue.city.name),venue:plain(venue.name)||'Spelställe ej angivet',description:summary(x.description||x.info||x.pleaseNote||''),url:x.url,source:'Ticketmaster'});
  }
+ if (results[3].status === 'rejected') console.warn('::warning::Live Nation kunde inte hämtas: '+String(results[3].reason));
  if (results[3].status === 'fulfilled' && Array.isArray(results[3].value)) for (const x of results[3].value) {
   const date=String(x.eventDate||'').slice(0,10);
   const genres=(x.genres||[]).map((g:{name:string})=>g.name);
-  const music=['Pop','Rock','Alternative and Indie','Hard rock / Metal','RnB / Soul','Country','Electronic','Hip Hop / Rap','Jazz and Blues','Afrobeats'];
+  const music=['Pop','Rock','Alternative and Indie','Hard rock / Metal','RnB / Soul','Country','Electronic','Hip Hop / Rap','Jazz and Blues','Afrobeats','Latin'];
   const festival=/festival|way out west/i.test(x.name||'');
-  if (!date || date<today || date>end || !x.name || !x.venue?.city || (!genres.some((g:string)=>music.includes(g)) && !festival)) continue;
+  if (x.isDeleted || !date || date<today || date>end || !x.name || !x.venue?.city || (!genres.some((g:string)=>music.includes(g)) && !festival)) continue;
   const path=x.localizations?.find((l:{cultureName:string})=>l.cultureName==='sv-SE')?.url || x.url;
   const url=typeof path==='string' && path.startsWith('/event/') ? `https://www.livenation.se${path}` : '';
   if (!url) continue;
   concerts.push({id:`l-${x.id}`,title:plain(x.name),date,time:plain(x.showTime||'').slice(0,5),city:plain(x.venue.city),venue:plain(x.venue.name)||'Spelställe ej angivet',description:summary(x.description||x.eventListingText||x.mainEventInformation||''),url,source:'Live Nation'});
  }
+ const liveNationCount=concerts.filter(c=>c.source==='Live Nation').length;
+ console.log(`Live Nation: ${liveNationCount} konserter efter filtrering.`);
+ if(!liveNationCount) console.warn('::warning::Live Nation gav inga konserter efter filtrering.');
  if(results[4].status==='fulfilled')concerts.push(...mapVenueEvents(results[4].value,'Kaliber Room',today,end));
  if(results[5].status==='fulfilled')concerts.push(...mapVenueEvents(results[5].value,'Katalin',today,end));
  if(results[6].status==='fulfilled')concerts.push(...results[6].value);
