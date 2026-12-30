@@ -2,7 +2,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').ca
 const eventsEl=document.querySelector('#events');
 if(eventsEl){
  const citiesEl=document.querySelector('#cities'),summary=document.querySelector('#city-summary'),status=document.querySelector('#status');
- const from=document.querySelector('#from'),to=document.querySelector('#to');
+ const from=document.querySelector('#from'),to=document.querySelector('#to'),search=document.querySelector('#search'),refresh=document.querySelector('#refresh');
  let concerts=[],updated='',visibleCount=80;const selected=new Set();const more=document.querySelector('#more');
  const selectedSources=new Set(),sourcesEl=document.querySelector('#sources'),sourceSummary=document.querySelector('#source-summary');
  const saved=new Map(),storageKey='konsertkollen-saved-v1',savedEl=document.querySelector('#saved-events'),feedback=document.querySelector('#saved-feedback');
@@ -18,15 +18,17 @@ if(eventsEl){
   document.querySelector('#calendar').disabled=document.querySelector('#share').disabled=!items.length;
   savedEl.innerHTML=items.map(c=>`<div class="saved-item"><span><strong>${safe(c.title)}</strong><small>${safe(c.date)}${c.time?' · '+safe(c.time):''} · ${safe(c.city)} · ${safe(c.venue)}</small></span><button type="button" data-remove="${safe(key(c))}">Ta bort</button></div>`).join('');
  }
+ const normalizeSearch=s=>String(s??'').normalize('NFD').replace(/\p{Diacritic}/gu,'').toLocaleLowerCase('sv-SE').trim();
  function render(){
-  const shown=concerts.filter(c=>(!selected.size||selected.has(c.city))&&(!selectedSources.size||c.source.split(' · ').some(s=>selectedSources.has(s)))&&(!from.value||c.date>=from.value)&&(!to.value||c.date<=to.value));
+  const terms=normalizeSearch(search?.value).split(/\s+/).filter(Boolean);
+  const shown=concerts.filter(c=>terms.every(t=>normalizeSearch(c.title).includes(t))&&(!selected.size||selected.has(c.city))&&(!selectedSources.size||c.source.split(' · ').some(s=>selectedSources.has(s)))&&(!from.value||c.date>=from.value)&&(!to.value||c.date<=to.value));
   sourceSummary.textContent=selectedSources.size?`${selectedSources.size} ${selectedSources.size===1?'arrangör vald':'arrangörer valda'}`:'Alla arrangörer';
   document.querySelector('#all-sources').hidden=!selectedSources.size;
   summary.textContent=selected.size?`${selected.size} ${selected.size===1?'ort vald':'orter valda'}`:'Alla orter';
   document.querySelector('#all-cities').hidden=!selected.size;
   status.textContent=`${shown.length} träffar · Uppdaterat ${updated}`;
   more.hidden=shown.length<=visibleCount;
-  eventsEl.innerHTML=shown.length?shown.slice(0,visibleCount).map(c=>`<article class="event"><div class="datebox"><strong>${date(c.date).getUTCDate()}</strong><span>${new Intl.DateTimeFormat('sv-SE',{month:'short'}).format(date(c.date))}</span></div><div class="event-body"><div class="meta">${safe(dateLabel(c.date))}${c.time?' · '+safe(c.time):''} <span class="meta-sep">/</span> ${safe(c.city)}</div><h3>${safe(c.title)}</h3><p class="venue">${safe(c.venue)}</p>${c.description?`<p class="description">${safe(c.description)}</p>`:''}<div class="event-footer"><label class="interest"><input type="checkbox" data-interest="${safe(key(c))}" ${saved.has(key(c))?'checked':''}> Intresserad</label><span>Data från ${safe(c.source)}</span><a href="${safe(c.url)}" target="_blank" rel="noopener noreferrer">Visa hos arrangören ↗</a></div></div></article>`).join(''):'<div class="empty"><h3>Inga konserter i det här urvalet</h3><p>Pröva ett annat datum eller välj alla orter.</p></div>';
+  eventsEl.innerHTML=shown.length?shown.slice(0,visibleCount).map(c=>`<article class="event"><div class="datebox"><strong>${date(c.date).getUTCDate()}</strong><span>${new Intl.DateTimeFormat('sv-SE',{month:'short'}).format(date(c.date))}</span></div><div class="event-body"><div class="meta">${safe(dateLabel(c.date))}${c.time?' · '+safe(c.time):''} <span class="meta-sep">/</span> ${safe(c.city)}</div><h3>${safe(c.title)}</h3><p class="venue">${safe(c.venue)}</p>${c.description?`<p class="description">${safe(c.description)}</p>`:''}<div class="event-footer"><label class="interest"><input type="checkbox" data-interest="${safe(key(c))}" ${saved.has(key(c))?'checked':''}> Intresserad</label><span>Data från ${safe(c.source)}</span><a href="${safe(c.url)}" target="_blank" rel="noopener noreferrer">Visa hos arrangören ↗</a></div></div></article>`).join(''):'<div class="empty"><h3>Inga konserter i det här urvalet</h3><p>Pröva ett annat sökord, datum eller välj alla orter.</p></div>';
   renderSaved();
  }
  eventsEl.addEventListener('change',e=>{
@@ -65,26 +67,36 @@ if(eventsEl){
   try{await navigator.clipboard.writeText(text);feedback.textContent='Listan kopierad. Klistra in den i Google Keep.'}catch{feedback.textContent='Delning stöds inte i den här webbläsaren.'}
  });
  renderSaved();
+ search?.addEventListener('input',()=>{visibleCount=80;render()});
  for(const input of [from,to])input.addEventListener('change',()=>{visibleCount=80;render()});
  more.addEventListener('click',()=>{visibleCount+=80;render()});
- document.querySelector('#clear').addEventListener('click',()=>{selected.clear();selectedSources.clear();from.value='';to.value='';citiesEl.querySelectorAll('input').forEach(x=>x.checked=false);sourcesEl.querySelectorAll('input').forEach(x=>x.checked=false);visibleCount=80;render()});
+ document.querySelector('#clear').addEventListener('click',()=>{selected.clear();selectedSources.clear();from.value='';to.value='';if(search)search.value='';citiesEl.querySelectorAll('input').forEach(x=>x.checked=false);sourcesEl.querySelectorAll('input').forEach(x=>x.checked=false);visibleCount=80;render()});
  document.querySelector('#all-sources').addEventListener('click',()=>{selectedSources.clear();sourcesEl.querySelectorAll('input').forEach(x=>x.checked=false);visibleCount=80;render()});
  document.querySelector('#all-cities').addEventListener('click',()=>{selected.clear();citiesEl.querySelectorAll('input').forEach(x=>x.checked=false);visibleCount=80;render()});
+ async function loadConcerts(){
+ if(refresh)refresh.disabled=true;
+ status.textContent='Hämtar konserter…';
  try{
-  const response=await fetch('./data/concerts.json');if(!response.ok)throw new Error('data');
+  const response=await fetch('./data/concerts.json',{cache:'no-store'});if(!response.ok)throw new Error('data');
   const data=await response.json();concerts=data.concerts.filter(c=>c.date>=new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Stockholm'}));
-  updated=new Intl.DateTimeFormat('sv-SE',{dateStyle:'short',timeZone:'Europe/Stockholm'}).format(new Date(data.updated));
+  updated=new Intl.DateTimeFormat('sv-SE',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Stockholm'}).format(new Date(data.updated));
   document.querySelector('#total').textContent=concerts.length;
   const cities=[...new Set(concerts.map(c=>c.city))].sort((a,b)=>a.localeCompare(b,'sv'));
   const sources=[...new Set(concerts.flatMap(c=>c.source.split(' · ')))].sort((a,b)=>a.localeCompare(b,'sv'));
+  for(const city of selected)if(!cities.includes(city))selected.delete(city);
+  for(const s of selectedSources)if(!sources.includes(s))selectedSources.delete(s);
+  citiesEl.replaceChildren();sourcesEl.replaceChildren();
   for(const source of sources){
-   const row=document.createElement('label');row.className='city-option';const checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.value=source;
+   const row=document.createElement('label');row.className='city-option';const checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.value=source;checkbox.checked=selectedSources.has(source);
    checkbox.addEventListener('change',()=>{checkbox.checked?selectedSources.add(source):selectedSources.delete(source);visibleCount=80;render()});row.append(checkbox,document.createTextNode(source));sourcesEl.append(row);
   }
   for(const [i,city] of cities.entries()){
-   const row=document.createElement('label');row.className='city-option';const checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.value=city;checkbox.id=`city-${i}`;
+   const row=document.createElement('label');row.className='city-option';const checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.value=city;checkbox.id=`city-${i}`;checkbox.checked=selected.has(city);
    checkbox.addEventListener('change',()=>{checkbox.checked?selected.add(city):selected.delete(city);visibleCount=80;render()});row.append(checkbox,document.createTextNode(city));citiesEl.append(row)
   }
   render();
- }catch{status.textContent='Kunde inte läsa konsertlistan';eventsEl.innerHTML='<div class="empty"><h3>Konserterna kunde inte visas</h3><p>Försök igen när du har uppkoppling.</p></div>'}
+ }catch{if(concerts.length){render();status.textContent+=' · Uppdatering misslyckades';return;}status.textContent='Kunde inte läsa konsertlistan';eventsEl.innerHTML='<div class="empty"><h3>Konserterna kunde inte visas</h3><p>Försök igen när du har uppkoppling.</p></div>'}finally{if(refresh)refresh.disabled=false;}
+ }
+ refresh?.addEventListener('click',()=>loadConcerts());
+ await loadConcerts();
 }
